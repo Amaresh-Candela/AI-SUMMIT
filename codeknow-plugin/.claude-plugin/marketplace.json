@@ -1,0 +1,11 @@
+{
+  "name": "codeknow-team",
+  "owner": { "name": "robot-lab team" },
+  "plugins": [
+    {
+      "name": "codeknow",
+      "source": "./plugins/codeknow",
+      "description": "Shared, verified code knowledge for the team: recall notes before exploring code, save notes after."
+    }
+  ]
+}

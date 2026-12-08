@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codeknow": {
+      "command": "python",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/launch.py", "mcp"]
+    }
+  }
+}

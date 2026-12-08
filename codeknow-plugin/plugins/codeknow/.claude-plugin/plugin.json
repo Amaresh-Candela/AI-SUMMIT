@@ -1,0 +1,5 @@
+{
+  "name": "codeknow",
+  "version": "0.1.202612081736",
+  "description": "Shared, verified code knowledge for the team (MCP server + hooks) for Claude Code and Codex, connected to the team server."
+}

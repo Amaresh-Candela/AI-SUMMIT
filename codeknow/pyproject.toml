@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codeknow"
+version = "0.1.2"
+description = "Shared, verified code knowledge for coding agents (MCP server)"
+requires-python = ">=3.10"
+dependencies = ["mcp>=2.3,<3", "httpx>=0.27", "numpy>=1.26", "anyio>=4", "starlette>=0.40", "uvicorn>=0.30"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+codeknow-mcp = "codeknow.server:main"
+codeknow = "codeknow.cli:main"
+codeknow-server = "codeknow.teamserver:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,7 @@
+{
+  "name": "codeknow",
+  "version": "0.1.202612081736",
+  "description": "Shared, verified code knowledge for the team (MCP server + hooks), connected to the team server.",
+  "mcpServers": "./codex.mcp.json",
+  "hooks": "./hooks/codex-hooks.json"
+}

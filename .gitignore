@@ -1,0 +1,11 @@
+# test scratch and local tool state
+.qa-tmp/
+.mlai/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+# built wheels and the served plugin copy (made by start.bat / pip wheel)
+codeknow-share/
