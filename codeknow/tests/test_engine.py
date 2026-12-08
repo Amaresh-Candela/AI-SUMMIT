@@ -118,3 +118,12 @@ def test_stats(engine, repo):
     engine.recall("What does greet do?", repo)
     s = engine.stats_text(repo)
     assert "served_verified" in s and "function" in s
+
+
+def test_notes_about_the_answering_process_rejected(engine, repo):
+    meta = {"kind": "fact", "symbols": ["greet"],
+            "statement": "Answered from VERIFIED notes n_40c3e600 and n_19dfebef without rereading code."}
+    out = engine.remember([meta], repo)
+    assert "NOT SAVED" in out and "how you answered" in out
+    real = {"kind": "fact", "symbols": ["greet"], "statement": "greet never prints; the __main__ block prints."}
+    assert "Saved" in engine.remember([real], repo)

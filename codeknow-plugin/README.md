@@ -24,12 +24,23 @@ codex plugin marketplace add https://curious-keith-broader-prohibited.trycloudfl
 codex plugin add codeknow@codeknow-team
 ```
 
-Restart Codex, run `/hooks` and trust the two codeknow hooks (Codex skips plugin hooks until you do).
+Restart Codex, run `/hooks` and trust the two codeknow hooks (Codex skips them until you do).
+
+Codex does not follow an MCP server's own instructions, so on first start the plugin also adds the codeknow
+rules to `~/.codex/AGENTS.md`, in a block marked `codeknow:start` / `codeknow:end`. The rest of that file is kept.
+Without these rules Codex never calls `recall` or `remember` by itself.
+
+## Team server link
+
+The plugin uses, in order: the `CODEKNOW_SERVER` environment variable, a link you set yourself with
+`python -m codeknow.cli config set server <link>`, then the link built into the plugin. Set your own link when
+the built-in one is down or you run your own server; a republished plugin does not overwrite it.
+When the server does not answer, the MCP log says so and `recall` returns nothing until it is back.
 
 ## opencode (each teammate, once)
 
 ```
-python -m pip install --upgrade https://curious-keith-broader-prohibited.trycloudflare.com/codeknow-0.1.2-py3-none-any.whl
+python -m pip install --upgrade https://curious-keith-broader-prohibited.trycloudflare.com/codeknow-0.1.3-py3-none-any.whl
 python -m codeknow.cli setup-opencode --server https://curious-keith-broader-prohibited.trycloudflare.com/k/yApQib5DWDaZf9Yntp4KYpor8Wyv9d5n
 ```
 

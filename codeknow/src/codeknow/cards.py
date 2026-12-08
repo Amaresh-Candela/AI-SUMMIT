@@ -53,7 +53,22 @@ def check_fields(kind: str, fields: dict) -> list[str]:
             for f in KINDS[kind]["required"] if empty(fields.get(f))]
     if kind == "bug" and not empty(fields.get("state")) and str(fields["state"]).lower() not in BUG_STATES:
         errs.append(f"bug state must be one of {BUG_STATES}")
+    if kind in KINDS and not errs and is_meta_note(fields):
+        errs.append("this note describes how you answered (it cites saved notes or says it answered from them), "
+                    "not the code; save only what the code does, or nothing when you learned nothing new")
     return errs
+
+
+# Notes about the answering process ("answered from verified notes n_1234abcd") are noise: they match
+# future questions and crowd out real cards.
+_NOTE_ID = re.compile(r"(?<![A-Za-z0-9_])n_[0-9a-f]{8}(?![A-Za-z0-9_])")
+_META = re.compile(r"\b(answered (from|using|via)|without re-?reading (the )?code|"
+                   r"(verified|saved|codeknow) notes?)\b", re.I)
+
+
+def is_meta_note(fields: dict) -> bool:
+    text = "\n".join(as_text(v) for v in fields.values())
+    return bool(_NOTE_ID.search(text) or _META.search(text))
 
 
 def _mentions(text: str, name: str) -> bool:

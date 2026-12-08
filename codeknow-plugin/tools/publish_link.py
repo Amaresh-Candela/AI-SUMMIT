@@ -16,7 +16,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PLUGIN = REPO / "plugins" / "codeknow"
-WHEEL_NAME = "codeknow-0.1.2-py3-none-any.whl"
+WHEEL_NAME = "codeknow-0.1.3-py3-none-any.whl"
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 

@@ -22,6 +22,7 @@ INSTRUCTIONS = """codeknow holds verified knowledge about this repository's code
 - After you answer a question about code, or diagnose/fix an error or bug, call `remember` with complete notes:
   one `function` card per function you fully read (purpose, inputs, returns, plain-language steps, branches, side effects, errors raised, state, not covered),
   plus `error` notes for error messages you traced and `bug` notes for bugs you found or fixed. Name every function it calls and every constant it uses.
+  Save only what the code does. If you answered from VERIFIED notes and learned nothing new, save nothing.
 - If a note contradicts the code you are reading, call `flag` with the note id and what is wrong."""
 
 mcp = MCPServer(name="codeknow", instructions=INSTRUCTIONS)
