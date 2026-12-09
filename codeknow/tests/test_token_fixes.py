@@ -252,3 +252,11 @@ def test_team_server_accepts_howto_notes():
     from codeknow.teamserver import _validate
     err = _validate("save_note", {"note": {"kind": "howto", "body": {}}, "targets": []})
     assert err != "bad note kind"
+
+
+def test_howto_is_served_first_even_when_cards_fill_the_budget(engine, repo, monkeypatch):
+    engine.remember([SEND_GCODE_CARD], repo)
+    engine.remember([HOWTO], repo)
+    monkeypatch.setenv("CODEKNOW_BUDGET_CHARS", "1200")
+    hit = engine.recall("how to send a new motion command to the robot with _send_gcode?", repo)
+    assert "how-to (follow" in hit

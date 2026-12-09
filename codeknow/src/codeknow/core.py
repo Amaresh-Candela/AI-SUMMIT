@@ -167,7 +167,9 @@ class Engine:
     def _render(self, ctx: Ctx, notes: dict, results: list, compact: bool = False) -> tuple[str, list]:
         budget = config.budget_chars()
         groups = {"verified": [], "partial": [], "incomplete": []}
-        for nid, v in results:
+        # how-to notes first: one replaces several function cards and the library reads behind them, so it
+        # must not be the note that the size budget pushes out
+        for nid, v in sorted(results, key=lambda r: notes[r[0]]["kind"] != "howto"):
             groups[v["state"]].append((nid, v))
         sections = [
             ("verified", "VERIFIED: code unchanged since this was learned. Answer from it; do not re-read this code."),
