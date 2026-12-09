@@ -80,7 +80,7 @@ def is_meta_note(fields: dict) -> bool:
     return bool(_NOTE_ID.search(text) or _META.search(text))
 
 
-def _mentions(text: str, name: str) -> bool:
+def mentions(text: str, name: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9_]){re.escape(name.lower())}(?![A-Za-z0-9_])", text.lower()) is not None
 
 
@@ -90,17 +90,17 @@ def check_function_against_code(fields: dict, direct: dict, short) -> list[str]:
     issues = []
     raised_text = as_text(fields.get("errors_raised"))
     for exc in direct.get("raises", []):
-        if not _mentions(raised_text, exc):
+        if not mentions(raised_text, exc):
             issues.append(f"code raises {exc} but errors_raised does not mention it")
     for c in sorted(direct.get("callees_precise", [])):
         name = c.split("::")[-1].split(".")[-1]
-        if name != "__init__" and not _mentions(text, name):
+        if name != "__init__" and not mentions(text, name):
             issues.append(f"code calls {short(c)} but the card never mentions '{name}'")
     for k, c in sorted(direct.get("consts", {}).items()):
         name = k.split("::")[-1].split(".")[-1]
         if str((c or {}).get("v", "")).startswith(("logging.getLogger", "getLogger")):
             continue  # the module logger: naming it says nothing about behavior
-        if not _mentions(text, name):
+        if not mentions(text, name):
             issues.append(f"code depends on value {short(k)} but the card never mentions '{name}'")
     return issues
 

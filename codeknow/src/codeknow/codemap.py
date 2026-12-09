@@ -477,6 +477,42 @@ class CodeMap:
         self._detail[sid] = detail
         return detail
 
+    def scopes(self, sid: str) -> dict:
+        """How closely each part of sid's key belongs to it, from the current code:
+        core = what sid itself uses for certain (its precisely resolved calls, constants, config files,
+        classes, libraries); deep = the same for functions reached through precise calls only.
+        Anything else in the key came from an over-approximated call (obj.method() with an unknown obj)."""
+        empty = {p: set() for p in DIFF_PARTS}
+        if sid not in self.funcs:
+            return {"core": empty, "deep": {p: set() for p in DIFF_PARTS}}
+
+        def take(d: dict, into: dict, precise_calls: set) -> None:
+            into["callees"] |= precise_calls
+            into["consts"] |= set(d["consts"])
+            into["configs"] |= set(d["configs"])
+            into["types"] |= set(d["types"])
+            into["deps"] |= set(d["deps"])
+            into["dynamic"] |= {self.modules[m]["path"] for m in d["dynamic"]}
+
+        d0 = self.direct(sid)
+        core = {p: set() for p in DIFF_PARTS}
+        take(d0, core, set(d0["callees_precise"]))
+        deep = {p: set() for p in DIFF_PARTS}
+        seen, queue = {sid}, [c for c in d0["callees_precise"] if c in self.funcs]
+        seen |= set(queue)
+        while queue:
+            cur = queue.pop()
+            d = self.direct(cur)
+            take(d, deep, {cur} | set(d["callees_precise"]))
+            for c in d["callees_precise"]:
+                if c not in seen and c in self.funcs:
+                    seen.add(c)
+                    queue.append(c)
+        for p in DIFF_PARTS:
+            deep[p] -= core[p]
+        deep["callees"].discard(sid)
+        return {"core": core, "deep": deep}
+
 
 def key_parts(detail: dict) -> dict:
     return {p: h(json.dumps(detail.get(p), sort_keys=True)) for p in KEY_PARTS}
@@ -491,26 +527,52 @@ def fast_path_unchanged(cm: CodeMap, old: dict) -> bool:
     return bool(files) and all(cm.sha(f) == sha for f, sha in files.items())
 
 
-def diff(old: dict, new: dict, short) -> list[str]:
-    """Human-readable list of what changed between two details. `short(sid)` names a symbol."""
-    changes: list[str] = []
-    if old.get("fn") != new.get("fn"):
-        changes.append("its own code changed" if new.get("kind") == "function" else "file content changed")
+DIFF_PARTS = ("callees", "consts", "configs", "types", "deps", "dynamic")
+_LABELS = {"callees": "called function", "consts": "constant", "configs": "config file", "types": "class",
+           "deps": "library", "dynamic": "dynamic module"}
 
-    def cmp(part: str, label: str, fmt=None):
+
+def changes(old: dict, new: dict) -> list[dict]:
+    """What changed between two details, one item per thing: {part, key, op (changed|new|removed), old, new}.
+    part "fn" is the symbol's own code. Constants whose value reads the same are left out: their hash moved
+    but nothing a reader could act on did (e.g. `logger = logging.getLogger(__name__)` in a moved module)."""
+    items: list[dict] = []
+    if old.get("fn") != new.get("fn"):
+        items.append({"part": "fn", "key": "", "op": "changed", "old": None, "new": None,
+                      "file": new.get("kind") != "function"})
+    for part in DIFF_PARTS:
         o, n = old.get(part) or {}, new.get(part) or {}
         for k in sorted(set(o) | set(n)):
             if k not in n:
-                changes.append(f"{label} {short(k)} no longer used/present")
+                items.append({"part": part, "key": k, "op": "removed", "old": o[k], "new": None})
             elif k not in o:
-                changes.append(f"new {label} {short(k)}")
+                items.append({"part": part, "key": k, "op": "new", "old": None, "new": n[k]})
             elif o[k] != n[k]:
-                changes.append(fmt(k, o[k], n[k]) if fmt else f"{label} {short(k)} changed")
+                if part == "consts" and isinstance(o[k], dict) and o[k].get("v") == n[k].get("v"):
+                    continue
+                items.append({"part": part, "key": k, "op": "changed", "old": o[k], "new": n[k]})
+    return items
 
-    cmp("callees", "called function")
-    cmp("consts", "constant", lambda k, a, b: f"constant {short(k)} changed: {a.get('v')} -> {b.get('v')}")
-    cmp("configs", "config file")
-    cmp("types", "class")
-    cmp("deps", "library", lambda k, a, b: f"library {k} version changed: {a} -> {b}")
-    cmp("dynamic", "dynamic module")
-    return changes
+
+def change_text(item: dict, name: str) -> str:
+    """One readable line for a change item; `name` is how to call the thing (see core.display_names)."""
+    part, op = item["part"], item["op"]
+    if part == "fn":
+        return "file content changed" if item.get("file") else "its own code changed"
+    label = _LABELS[part]
+    if part == "deps":
+        name = item["key"]
+    if op == "removed":
+        return f"{label} {name} no longer used/present"
+    if op == "new":
+        return f"new {label} {name}"
+    if part == "consts":
+        return f"constant {name} changed: {item['old'].get('v')} -> {item['new'].get('v')}"
+    if part == "deps":
+        return f"library {name} version changed: {item['old']} -> {item['new']}"
+    return f"{label} {name} changed"
+
+
+def diff(old: dict, new: dict, short) -> list[str]:
+    """Human-readable list of what changed between two details. `short(sid)` names a symbol."""
+    return [change_text(c, short(c["key"]) if c["key"] else "") for c in changes(old, new)]
