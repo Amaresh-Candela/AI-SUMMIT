@@ -27,7 +27,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
-from . import __version__, config
+from . import __version__, cards, config
 from .backend import LocalBackend
 from .embed import Embedder
 from .store import Store
@@ -72,7 +72,7 @@ class RateLimiter:
 def _validate(method: str, args: dict) -> str | None:
     if method == "save_note":
         note = args.get("note") or {}
-        if note.get("kind") not in ("function", "fact", "error", "bug"):
+        if note.get("kind") not in cards.KINDS:
             return "bad note kind"
         if len(json.dumps(note.get("body", {}))) > MAX_NOTE_JSON:
             return "note too large"

@@ -160,7 +160,10 @@ class CodeMap:
             return t
         if "::" in t:
             rel, qual = t.split("::", 1)
-            cands = [s for s in self.funcs if s.endswith("::" + qual) and (s.startswith(rel) or s.split("::")[0].endswith(rel))]
+            in_file = [s for s in self.funcs if s.startswith(rel) or s.split("::")[0].endswith(rel)]
+            cands = [s for s in in_file if s.endswith("::" + qual)]
+            if not cands:  # 'file.py::method' for 'file.py::Class.method'
+                cands = [s for s in in_file if s.endswith("." + qual)]
         elif t in self.file_set:
             return t
         else:
@@ -178,7 +181,9 @@ class CodeMap:
                 cands = [f for f in self.files if f.endswith("/" + t) or f == t]
         if len(cands) == 1:
             return cands[0]
-        raise SymbolNotFound(text, sorted(cands)[:10])
+        # name every function and method with that name, so the agent can pick one in a single retry
+        hint = set(cands) | set(self.by_name.get(t.split("::")[-1].split(".")[-1], []))
+        raise SymbolNotFound(text, sorted(hint)[:12])
 
     def _class_symbols(self, t: str) -> list[str]:
         """'Cls' or 'mod.Cls' (e.g. lf_report.lf_report) -> the class's __init__, or its file when it has none."""

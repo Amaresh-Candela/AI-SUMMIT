@@ -228,3 +228,27 @@ def test_module_logger_is_not_a_required_mention(engine, repo):
     edit(repo, "hello.py", '    return f"{GREETING}, {name}!"', '    logger.debug("greet")\n    return f"{GREETING}, {name}!"')
     out = engine.remember([GREET_CARD], repo)
     assert out.startswith("Saved n_") and "INCOMPLETE" not in out
+
+
+def test_file_and_method_name_resolve_without_the_class(repo):
+    cm = CodeMap(repo).build()
+    assert cm.resolve_symbol("robot/robo.py::_send_gcode") == SEND
+
+
+def test_ambiguous_name_hint_lists_methods_too(tmp_path):
+    root = tmp_path / "amb"
+    _write(root, "a.py", "def generate_report():\n    return 1\n")
+    _write(root, "b.py", "def generate_report():\n    return 2\n")
+    _write(root, "c.py", "class T:\n    def generate_report(self):\n        return 3\n")
+    cm = CodeMap(root).build()
+    import pytest
+    from codeknow.codemap import SymbolNotFound
+    with pytest.raises(SymbolNotFound) as e:
+        cm.resolve_symbol("generate_report")
+    assert "c.py::T.generate_report" in e.value.candidates
+
+
+def test_team_server_accepts_howto_notes():
+    from codeknow.teamserver import _validate
+    err = _validate("save_note", {"note": {"kind": "howto", "body": {}}, "targets": []})
+    assert err != "bad note kind"
