@@ -25,7 +25,7 @@ from . import repo as repo_mod
 
 MIN_FUNC_LINES = 3
 MAX_ASK = 3  # each saved card is output tokens plus a turn that re-sends the whole conversation
-HOWTO_MIN_FUNCS = 4  # a session that read this many functions across 2+ files studied a multi-step feature
+HOWTO_MIN_FUNCS = 4  # a session that read this many functions in full studied a multi-step feature
 REUSED_MARK = "[codeknow] Saved knowledge"
 READ_DEFAULT_LIMIT = 2000
 
@@ -326,9 +326,7 @@ def on_stop(data: dict, engine=None) -> dict | None:
             if engine.verify(ctx, n)["state"] == "verified":
                 covered.update(tg["symbol"] for tg in n["targets"])
     todo = rank_for_question([s for s in candidates if s not in covered], ctx.cm, t["question"])[:MAX_ASK]
-    files = {s.split("::")[0] for s in read}
-    want_howto = not state.get("howto_asked") and (
-        bool(t["edits"]) or (len(read) >= HOWTO_MIN_FUNCS and len(files) >= 2))
+    want_howto = not state.get("howto_asked") and (bool(t["edits"]) or len(read) >= HOWTO_MIN_FUNCS)
     state["asked"] = sorted(set(state["asked"]) | set(candidates))
     state["howto_asked"] = state.get("howto_asked") or want_howto
     save_state(session, state)

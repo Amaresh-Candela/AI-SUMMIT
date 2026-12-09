@@ -197,12 +197,12 @@ def test_stop_hook_asks_for_at_most_three_cards_named_first(tmp_path, engine, re
     assert asked[1] == SEND                                                 # then the largest
 
 
-def test_stop_hook_asks_for_one_howto_after_multi_file_study(tmp_path, engine, repo, monkeypatch):
+def test_stop_hook_asks_for_one_howto_after_studying_several_functions(tmp_path, engine, repo, monkeypatch):
     monkeypatch.setattr(hooks, "HOWTO_MIN_FUNCS", 3)
     path = _transcript(tmp_path, repo, ["robot/robo.py", "robot/config_loader.py"])
     reason = hooks.on_stop(_stop(path, repo, "howto"), engine)["reason"]
     assert "ONE `howto` note" in reason and "api (each library call used" in reason
-    # one file only: no howto
+    # fewer functions read than the threshold: no howto
     path = _transcript(tmp_path, repo, ["robot/robo.py"])
     reason = hooks.on_stop(_stop(path, repo, "howto2"), engine)["reason"]
     assert "howto" not in reason
