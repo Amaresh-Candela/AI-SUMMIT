@@ -9,3 +9,4 @@ build/
 dist/
 # built wheels and the served plugin copy (made by start.bat / pip wheel)
 codeknow-share/
+.codeknow-setup/
