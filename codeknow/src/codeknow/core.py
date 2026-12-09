@@ -83,20 +83,21 @@ class Engine:
 
     # ---------- recall ----------
     def recall(self, question: str, repo_path=None, files: list[str] | None = None,
-               symbols: list[str] | None = None, error_text: str | None = None) -> str:
+               symbols: list[str] | None = None, error_text: str | None = None,
+               compact: bool = False) -> str:
         q = (question or "").strip()
         probe = " ".join(x for x in [q, error_text or ""] if x).strip()
         if len(probe) < 3 or (GREETING.match(q) and not error_text) or len(probe) > 8000:
             return NOTHING
         try:
             ctx = self.context(repo_path)
-            return self._recall(ctx, q, probe, files, symbols, error_text)
+            return self._recall(ctx, q, probe, files, symbols, error_text, compact)
         except BackendUnavailable as e:
             return f"{NOTHING} ({e})"
         except Exception as e:  # fail safe: never break the agent
             return f"{NOTHING} (codeknow error: {type(e).__name__}: {e})"
 
-    def _recall(self, ctx: Ctx, q, probe, files, symbols, error_text) -> str:
+    def _recall(self, ctx: Ctx, q, probe, files, symbols, error_text, compact: bool = False) -> str:
         want_syms: set[str] = set()
         for s in symbols or []:
             try:
@@ -133,22 +134,37 @@ class Engine:
             self.backend.missed(ctx.repo_id)
             return NOTHING
 
-        text, served = self._render(ctx, notes, results)
+        text, served = self._render(ctx, notes, results, compact)
         for nid, v in served:
             tokens = self._est_saved(ctx, notes[nid]["targets"]) if v["state"] == "verified" else None
             self.backend.served(ctx.repo_id, nid, v["state"], sims.get(nid), tokens, q or None)
         return text
 
     def _est_saved(self, ctx: Ctx, targets: list[dict]) -> int:
-        lines = 0
+        """Tokens of code a verified note stands in for: the function itself and the repo functions it
+        calls directly (precisely resolved), each counted once, at ~4 characters per token. The old estimate
+        walked every transitive callee, including over-approximated ones, and reported millions per lookup."""
+        syms: set[str] = set()
         for t in targets:
-            for s in [t["symbol"]] + list((t["detail"].get("callees") or {}).keys()):
-                loc = ctx.cm.location(s)
-                if loc:
-                    lines += loc[2] - loc[1] + 1
-        return lines * 12  # rough: tokens to read the code plus the exploring around it
+            s = t["symbol"]
+            syms.add(s)
+            if s in ctx.cm.funcs:
+                syms |= set(ctx.cm.direct(s)["callees_precise"])
+        chars = 0
+        files: dict[str, list[str]] = {}
+        for s in syms:
+            loc = ctx.cm.location(s)
+            if not loc:
+                continue
+            if loc[0] not in files:
+                try:
+                    files[loc[0]] = (ctx.root / loc[0]).read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    files[loc[0]] = []
+            chars += sum(len(x) + 1 for x in files[loc[0]][loc[1] - 1:loc[2]])
+        return chars // 4
 
-    def _render(self, ctx: Ctx, notes: dict, results: list) -> tuple[str, list]:
+    def _render(self, ctx: Ctx, notes: dict, results: list, compact: bool = False) -> tuple[str, list]:
         budget = config.budget_chars()
         groups = {"verified": [], "partial": [], "incomplete": []}
         for nid, v in results:
@@ -165,7 +181,7 @@ class Engine:
         for state, title in sections:
             first = True
             for nid, v in groups[state]:
-                block = self._render_note(ctx, notes[nid], v)
+                block = self._render_note(ctx, notes[nid], v, compact)
                 if used + len(block) + len(title) > budget and served:
                     omitted += 1
                     continue
@@ -178,11 +194,17 @@ class Engine:
                 served.append((nid, v))
         if omitted:
             out.append(f"\n({omitted} more related note(s) omitted for length; call recall with a narrower question.)")
-        out.append("\nRules: read code only for changed parts, 'not covered' parts, or questions beyond these notes. "
-                   "Always read code before editing it. If a note is wrong, call flag(note_id, reason).")
+        if compact:
+            out.append("\n(Cards shortened. For a full card call recall with symbols=[\"<function>\"].)")
+        rules = ("\nRules: read code only for changed parts, 'not covered' parts, or questions beyond these notes. "
+                 "Always read code before editing it. If a note is wrong, call flag(note_id, reason).")
+        if any(v["state"] == "verified" for _, v in served):
+            rules += (" If the question assumes something these notes contradict (see 'does NOT'), trust the "
+                      "notes and say so. Do not call remember for functions that have a VERIFIED card here.")
+        out.append(rules)
         return "\n".join(out), served
 
-    def _render_note(self, ctx: Ctx, note: dict, v: dict) -> str:
+    def _render_note(self, ctx: Ctx, note: dict, v: dict, compact: bool = False) -> str:
         kind, body = note["kind"], dict(note["body"])
         locs = []
         for t in note["targets"]:
@@ -207,11 +229,25 @@ class Engine:
                 lines.append(f"    CHANGED ({short(sym)}): {c}")
         if note["status"] == "incomplete" and note["issues"]:
             lines.append("    card gaps: " + "; ".join(note["issues"][:4]))
-        lines.append(cards.render_body(kind, body))
+        if kind == "function" and note["targets"] and ctx.cm.exists(note["targets"][0]["symbol"]) \
+                and note["targets"][0]["symbol"] in ctx.cm.funcs:
+            # from the current code map, so cards saved before a resolver fix still name every callee
+            callees = ctx.cm.direct(note["targets"][0]["symbol"])["callees_precise"]
+            body["calls"] = ", ".join(sorted(short(c) for c in callees)) or "none in this repo"
+        lines.append(cards.render_body(kind, body, compact=compact))
         if kind == "function":
             nc = cards.as_text(body.get("not_covered")).strip() or "nothing listed"
             lines.append(f"    Not covered: {nc}")
         return "\n".join(lines)
+
+    def _verified_card(self, ctx: Ctx, sym: str) -> dict | None:
+        """The active function card for sym that still matches the code, if any."""
+        for n in self.backend.related(ctx.repo_id, [sym]):
+            if n and n["kind"] == "function" and n["status"] == "active" \
+                    and n["targets"] and n["targets"][0]["symbol"] == sym \
+                    and self.verify(ctx, n)["state"] == "verified":
+                return n
+        return None
 
     # ---------- remember ----------
     def remember(self, notes: list[dict], repo_path=None, question: str | None = None,
@@ -264,6 +300,15 @@ class Engine:
         syms = list(dict.fromkeys(syms))
         if kind == "function" and len(syms) != 1:
             raise _Reject("a function card describes exactly one symbol; save one card per function")
+
+        if kind == "function":
+            kept = self._verified_card(ctx, syms[0])
+            if kept:
+                # Re-saving a card that still matches the code only churns it (and resets its reuse history).
+                # Count it as a confirmation instead. A wrong card must be flagged first.
+                self.backend.served(ctx.repo_id, kept["note_id"], "reconfirmed")
+                return (f"Kept {kept['note_id']} ({short(syms[0])}): a verified card already matches this code, "
+                        "so nothing new was saved. If that card is wrong, call flag on it, then remember again.")
 
         func_syms = [s for s in syms if s in ctx.cm.funcs]
         if grounding == "claimed" and func_syms and all(observed.was_read(ctx.repo_id, s) for s in func_syms):
@@ -344,7 +389,8 @@ class Engine:
         lines = [f"codeknow stats ({head}; {self.backend.describe()})", "notes:"]
         lines += [f"  {r['kind']:<9} {r['status']:<11} {r['c']}" for r in s["notes"]] or ["  none"]
         lines.append("lookups:")
-        lines += [f"  {r['event']:<18} {r['c']:>5}   est. tokens saved {r['t']}" for r in s["events"]] or ["  none"]
+        lines += [f"  {r['event']:<18} {r['c']:>5}" + (f"   code tokens not re-read ~{r['t']}" if r["t"] else "")
+                  for r in s["events"]] or ["  none"]
         return "\n".join(lines)
 
 

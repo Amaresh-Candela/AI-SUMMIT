@@ -34,6 +34,21 @@ def test_server_choice(launch, monkeypatch, tmp_path):
     assert launch.choose_server() == "http://env:1/k/x"                      # the environment wins over all
 
 
+def test_live_server_falls_back_to_the_link_that_answers(launch, monkeypatch):
+    home = Path(launch._codeknow_home())
+    _write(home / "config.json", {"server": "http://mine:8765/k/abc"})
+    alive = {launch.TEAM_SERVER}
+    monkeypatch.setattr(launch, "_answers", lambda url, timeout=2.0: url in alive)
+    assert launch.choose_live_server() == launch.TEAM_SERVER        # user's link is down, built-in answers
+    alive = {"http://mine:8765/k/abc", launch.TEAM_SERVER}
+    assert launch.choose_live_server() == "http://mine:8765/k/abc"  # user's link answers: it wins
+    alive = set()
+    assert launch.choose_live_server() == "http://mine:8765/k/abc"  # nothing answers: normal choice
+    monkeypatch.setenv("CODEKNOW_SERVER", "http://env:1/k/x")
+    alive = {launch.TEAM_SERVER}
+    assert launch.choose_live_server() == "http://env:1/k/x"         # the environment is never overridden
+
+
 def test_save_server_keeps_user_link(launch):
     from codeknow import config
     config.set_setting("server", "http://mine:8765/k/abc")

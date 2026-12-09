@@ -68,6 +68,7 @@ Set them with `codeknow config set <key> <value>`, or with the environment varia
 | `CODEKNOW_MIN_SIMILARITY` | `0.33` | similarity a note needs to be served (calibrated for the nomic model) |
 | `CODEKNOW_BUDGET_CHARS` | `6000` | maximum size of one injected note |
 | `CODEKNOW_REPO` | the client's root, otherwise the working folder | repo to work on |
+| `CODEKNOW_HOOK_BUDGET` | `14` | seconds the prompt hook waits for a lookup. On a first, cold index of a big repo it gives up quietly and finishes the code map in a background process, so the next prompt is fast (the agent kills hooks after 20 s) |
 
 ## What the agent sees
 
@@ -80,18 +81,24 @@ Set them with `codeknow config set <key> <value>`, or with the environment varia
 
 | kind | required fields | symbols |
 |---|---|---|
-| `function` | purpose, inputs, returns, steps, branches, side_effects, errors_raised, state, not_covered | exactly one function |
+| `function` | purpose, inputs, returns, steps, branches, side_effects, errors_raised, state, not_covered (optional: does_not, edge_cases, thread_safety, examples) | exactly one function |
 | `fact` | statement | functions/files it's about (served only alongside a function card) |
 | `error` | message, cause, fix_hint | where it's raised (first) and handled |
 | `bug` | title, symptom, root_cause, state (open/fixed/wont_fix) | where the bug lives |
 
 For a function card, the server fills in the signature, location, calls, called-by and depends-on fields from the code. It then **checks the card against the code**: every exception raised, every function called and every constant used must be mentioned. A card that misses any of these is saved as `incomplete` and never served as verified.
 
+`does_not` lists what a reader might wrongly assume ("does not retry"). It is shown right after the branches, so an agent whose question assumes the opposite can answer from the note instead of re-reading the code to check.
+
+**One card per function.** Saving a card for a function that already has a card still matching the code saves nothing: it counts as a reuse of the existing card ("Kept n_..."). To replace a wrong card, `flag` it first.
+
+**Injected cards are compact.** The prompt hook's text is re-sent on every step of the agent's turn, so it leaves out the signature, callers, dependencies and state fields. `recall` with `symbols` returns full cards.
+
 ## The match key ("is the code unchanged?")
 
 Each function's key covers:
 - its own parsed code (formatting, comments and docstrings are ignored)
-- every repo function it calls, all the way down
+- every repo function it calls, all the way down (including methods inherited through `importlib.import_module("pkg-with-dash.mod")` aliases)
 - the constants and class attributes it reads
 - the config files it references
 - the classes it uses

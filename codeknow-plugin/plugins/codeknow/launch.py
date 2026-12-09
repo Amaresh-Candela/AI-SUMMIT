@@ -47,6 +47,30 @@ def choose_server() -> str:
     return TEAM_SERVER
 
 
+def _answers(server: str, timeout: float = 2.0) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(server.rstrip("/") + "/health", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def choose_live_server() -> str:
+    """choose_server(), but when that link does not answer and the other known link (the user's own or the
+    plugin's built-in one) does, use the one that answers. CODEKNOW_SERVER is never second-guessed."""
+    first = choose_server()
+    if os.environ.get("CODEKNOW_SERVER") or _answers(first):
+        return first
+    configured = _read_json(os.path.join(_codeknow_home(), "config.json")).get("server")
+    for other in (configured, TEAM_SERVER):
+        if other and other != first and _answers(other):
+            print(f"codeknow plugin: {first.split('/k/')[0]} is not answering; using {other.split('/k/')[0]}",
+                  file=sys.stderr)
+            return other
+    return first
+
+
 def warn_if_unreachable(server: str) -> None:
     """One line on stderr (shown in the agent's MCP log) when the team server does not answer."""
     import urllib.request
@@ -173,7 +197,7 @@ def main() -> int:
         if not installed() and not install():
             print(f"codeknow plugin: could not install codeknow from {WHEEL}", file=sys.stderr)
             return 1
-        server = choose_server()
+        server = choose_live_server()
         os.environ["CODEKNOW_SERVER"] = server
         save_server(server)
         warn_if_unreachable(server)

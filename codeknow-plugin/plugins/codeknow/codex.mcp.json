@@ -14,7 +14,14 @@
       "startup_timeout_sec": 60,
       "env": {
         "CODEKNOW_AGENT": "codex"
-      }
+      },
+      "env_vars": [
+        "CODEKNOW_SERVER",
+        "CODEKNOW_HOME",
+        "CODEKNOW_AUTHOR",
+        "CODEKNOW_REPO",
+        "CODEKNOW_CAPTURE"
+      ]
     }
   }
 }

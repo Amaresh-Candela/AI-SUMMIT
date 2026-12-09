@@ -115,7 +115,7 @@ class CodeMap:
         key = (str(self.root), rel, st.st_mtime_ns, st.st_size)
         if self.cache is not None:
             cached = self.cache.file_cache_get(*key)
-            if cached is not None:
+            if cached is not None and cached.get("version") == pyparse.SUMMARY_VERSION:
                 return cached
         try:
             source = path.read_text(encoding="utf-8", errors="replace")

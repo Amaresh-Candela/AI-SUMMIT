@@ -172,7 +172,8 @@ class LocalBackend:
                tokens: int | None = None, question: str | None = None) -> None:
         verified = state == "verified"
         self.store.log(note_id, repo_id, f"served_{state}", similarity, tokens)
-        self.store.mark_served(note_id, verified)
+        # "reconfirmed": an agent re-read the code and described it the same way; counts as a reuse
+        self.store.mark_served(note_id, verified or state == "reconfirmed")
         if verified and question and (similarity or 0) >= LEARN_QUESTION_SIM \
                 and not self.store.has_search_text(note_id, question):
             self._add_keys(note_id, repo_id, [("question", question)])

@@ -15,6 +15,19 @@ CONFIG_EXTS = (".yaml", ".yml", ".json", ".toml", ".ini", ".cfg", ".conf", ".env
 DYNAMIC_NAMES = {"eval", "exec", "globals", "locals", "vars", "getattr", "setattr", "delattr",
                  "__import__", "import_module"}
 ALGORITHM = "py-ast-v1"
+SUMMARY_VERSION = 2  # bump when analyze() output changes: cached summaries of older versions are re-parsed
+
+
+def _import_module_target(value: ast.AST | None) -> str | None:
+    """'pkg.mod' for `importlib.import_module("pkg.mod")` / `import_module("pkg.mod")`, else None."""
+    if not isinstance(value, ast.Call) or not value.args:
+        return None
+    f = value.func
+    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+    arg = value.args[0]
+    if name == "import_module" and isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return arg.value
+    return None
 
 
 def h(text: str) -> str:
@@ -170,8 +183,23 @@ def analyze(source: str, rel_path: str, module_name: str) -> dict:
     is_pkg = rel_path.endswith("__init__.py")
     summary: dict = {"path": rel_path, "module": module_name, "star_import": False,
                      "module_hash": node_hash(tree), "imports": {}, "consts": {}, "classes": {},
-                     "functions": {}}
+                     "functions": {}, "version": SUMMARY_VERSION}
     for s in _top_level_stmts(tree.body):
+        # Module-level aliases made at runtime (common when folder names are not valid identifiers):
+        #   realm = importlib.import_module("py-json.realm")   ->  import of module py-json.realm
+        #   Realm = realm.Realm                                 ->  from py-json.realm import Realm
+        if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
+            alias = s.targets[0].id
+            target = _import_module_target(s.value)
+            if target:
+                summary["imports"][alias] = {"module": target, "name": None}
+                continue
+            v = s.value
+            if isinstance(v, ast.Attribute) and isinstance(v.value, ast.Name):
+                imp = summary["imports"].get(v.value.id)
+                if imp and imp["name"] is None:
+                    summary["imports"][alias] = {"module": imp["module"], "name": v.attr}
+                    continue
         if isinstance(s, ast.Import):
             for al in s.names:
                 if al.asname:

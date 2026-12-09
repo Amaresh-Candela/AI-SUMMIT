@@ -8,7 +8,7 @@ KINDS: dict[str, dict] = {
     "function": {
         "required": ["purpose", "inputs", "returns", "steps", "branches", "side_effects",
                      "errors_raised", "state", "not_covered"],
-        "optional": ["summary", "edge_cases", "thread_safety", "examples"],
+        "optional": ["summary", "does_not", "edge_cases", "thread_safety", "examples"],
         "symbols": "exactly one function or method",
     },
     "fact": {"required": ["statement"], "optional": ["summary"],
@@ -27,8 +27,11 @@ FIELD_LABELS = {
     "examples": "examples", "not_covered": "not covered", "statement": "fact", "message": "error message",
     "cause": "cause", "fix_hint": "fix hint", "handled_by": "handled by", "title": "title",
     "symptom": "symptom", "root_cause": "root cause", "fix": "fix", "commit": "fix commit",
-    "workaround": "workaround",
+    "workaround": "workaround", "does_not": "does NOT",
 }
+# Injected by the prompt hook on every step of the agent's turn, so keep it to what answers questions.
+COMPACT_FUNCTION_FIELDS = ("calls", "purpose", "returns", "steps", "branches", "does_not",
+                           "errors_raised", "side_effects")
 
 
 def as_text(v) -> str:
@@ -133,10 +136,18 @@ def _fmt_value(v, indent: str) -> str:
     return " " + t
 
 
-def render_body(kind: str, body: dict, indent: str = "    ") -> str:
+def render_body(kind: str, body: dict, indent: str = "    ", compact: bool = False) -> str:
     # location is already in the note's header line
-    order = (["signature", "calls", "called_by", "depends_on"] if kind == "function" else []) \
-        + KINDS[kind]["required"] + KINDS[kind]["optional"]
+    if kind == "function":
+        required = KINDS[kind]["required"]
+        # 'does NOT' right after the branches: it is what stops an agent from re-checking a wrong premise
+        order = ["signature", "calls", "called_by", "depends_on"] + required[:required.index("branches") + 1] \
+            + ["does_not"] + required[required.index("branches") + 1:] \
+            + [f for f in KINDS[kind]["optional"] if f != "does_not"]
+        if compact:
+            order = [f for f in order if f in COMPACT_FUNCTION_FIELDS]
+    else:
+        order = KINDS[kind]["required"] + KINDS[kind]["optional"]
     lines = []
     for f in order:
         if f in ("summary",) or empty(body.get(f)):

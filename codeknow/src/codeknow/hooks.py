@@ -277,7 +277,7 @@ def on_prompt(data: dict, engine=None) -> dict | None:
     root = _prompt_repo(engine, data.get("cwd") or os.getcwd(), prompt)
     if root is None:
         return None  # a folder of several repos, none of them named or with notes for this prompt
-    text = engine.recall(prompt, str(root))
+    text = engine.recall(prompt, str(root), compact=True)  # re-sent on every step of the turn: keep it short
     if text.startswith(NOTHING):
         return None
     text += ("\n(Injected by the codeknow hook before your first step. "
@@ -326,7 +326,8 @@ def on_stop(data: dict, engine=None) -> dict | None:
     reason = (
         "[codeknow] Before you finish: save what you learned so other agents don't re-read this code. "
         "Call the codeknow `remember` tool ONCE with a complete `function` card for each function below "
-        "(you read each in full and no verified card exists yet):\n"
+        "(you read each in full and no verified card exists yet). Include `does_not` for anything the question "
+        "assumed that the code does not do:\n"
         f"{names}\n"
         f"Use question: \"{q}\".{edited} "
         "If the codeknow tools aren't available, or a function wasn't relevant, skip it. "
@@ -342,21 +343,97 @@ def _log_error() -> None:
         pass
 
 
+# The agent kills a hook after its timeout (20 s in our hooks.json). The first prompt in a big repo has
+# to parse every Python file (about 50 s for ~900 files), so the prompt hook stops waiting after this
+# budget, says nothing, and leaves a detached process to finish the code map for the next prompt.
+PROMPT_BUDGET_S = 14.0
+
+
+def _budget() -> float:
+    try:
+        return float(os.environ.get("CODEKNOW_HOOK_BUDGET", PROMPT_BUDGET_S))
+    except ValueError:
+        return PROMPT_BUDGET_S
+
+
+def warm(path: str) -> None:
+    """Build (and cache) the code map for the repo at path. Runs detached after a prompt hook gave up."""
+    from .codemap import CodeMap
+    from .store import Store
+    CodeMap(repo_mod.find_root(path), Store(config.db_path())).build()
+
+
+def _start_warm(cwd: str) -> None:
+    """Start `python -m codeknow.hooks warm <cwd>` in the background, at most once per repo per 3 minutes."""
+    import hashlib
+    import subprocess
+    lock = config.data_dir() / f"warming-{hashlib.sha256(cwd.encode()).hexdigest()[:12]}"
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime < 180:
+            return
+        lock.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        return
+    kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                "close_fds": True, "cwd": cwd}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen([sys.executable, "-m", "codeknow.hooks", "warm", cwd], **kw)
+
+
+def _prompt_within_budget(data: dict) -> dict | None:
+    import threading
+    box: dict = {}
+
+    def work():
+        try:
+            box["out"] = on_prompt(data)
+        except Exception:
+            box["err"] = traceback.format_exc()
+
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    th.join(_budget())
+    if th.is_alive():
+        _start_warm(data.get("cwd") or os.getcwd())
+        box["timeout"] = True
+        return box
+    if "err" in box:
+        raise RuntimeError(box["err"])
+    return box
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
     event = argv[0] if argv else ""
+    if event == "warm":
+        try:
+            warm(argv[1] if len(argv) > 1 else os.getcwd())
+        except Exception:
+            _log_error()
+        return 0
+    timed_out = False
     try:
         import logging
         for name in ("httpx", "httpcore"):
             logging.getLogger(name).setLevel(logging.WARNING)
         raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
         data = json.loads(raw or "{}")
-        out = on_prompt(data) if event == "prompt" else on_stop(data) if event == "stop" else None
+        if event == "prompt":
+            box = _prompt_within_budget(data)
+            timed_out = bool(box.get("timeout"))
+            out = box.get("out")
+        else:
+            out = on_stop(data) if event == "stop" else None
         if out:
             sys.stdout.buffer.write(json.dumps(out).encode("utf-8"))
             sys.stdout.flush()
     except Exception:
         _log_error()
+    if timed_out:
+        os._exit(0)  # don't wait for the abandoned lookup thread
     return 0
 
 

@@ -20,9 +20,11 @@ INSTRUCTIONS = """codeknow holds verified knowledge about this repository's code
 - Read code only for parts marked CHANGED, parts listed as 'Not covered', or questions the notes do not answer (e.g. optimize, rewrite).
 - Always read the real code before editing it.
 - After you answer a question about code, or diagnose/fix an error or bug, call `remember` with complete notes:
-  one `function` card per function you fully read (purpose, inputs, returns, plain-language steps, branches, side effects, errors raised, state, not covered),
+  one `function` card per function you fully read (purpose, inputs, returns, plain-language steps, branches, side effects, errors raised, state, not covered,
+  and `does_not`: things a reader might wrongly assume, e.g. "does not retry; does not call json_get_with_retry"),
   plus `error` notes for error messages you traced and `bug` notes for bugs you found or fixed. Name every function it calls and every constant it uses.
   Save only what the code does. If you answered from VERIFIED notes and learned nothing new, save nothing.
+  Never save a card for a function that already has a VERIFIED card, even if you re-read its code (flag it first if it is wrong).
 - If a note contradicts the code you are reading, call `flag` with the note id and what is wrong."""
 
 mcp = MCPServer(name="codeknow", instructions=INSTRUCTIONS)
@@ -73,7 +75,8 @@ async def recall(question: str, files: list[str] | None = None, symbols: list[st
 @mcp.tool(description=(
     "Save what you learned so other agents need not re-read the code. notes: list of objects "
     "{kind, symbols, ...fields}. kind=function (symbols: exactly one function; fields: purpose, inputs, returns, "
-    "steps, branches, side_effects, errors_raised, state, not_covered; optional edge_cases, thread_safety, examples), "
+    "steps, branches, side_effects, errors_raised, state, not_covered; optional does_not (what it does NOT do that a "
+    "reader might assume), edge_cases, thread_safety, examples), "
     "kind=fact (statement), kind=error (message, cause, fix_hint; optional handled_by), "
     "kind=bug (title, symptom, root_cause, state=open|fixed|wont_fix; optional fix, commit, workaround). "
     "Write 'none' for fields that do not apply. question: the user's original question."))
@@ -117,7 +120,22 @@ def main() -> None:
     # request logs would print the team server link (which is the only access key)
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    _warm_in_background()
     mcp.run("stdio")
+
+
+def _warm_in_background() -> None:
+    """Parse the repo while the agent starts up, so the first prompt hook and recall find a warm code map."""
+    import threading
+
+    def work():
+        try:
+            from .hooks import warm
+            warm(os.environ.get("CODEKNOW_REPO") or os.getcwd())
+        except Exception:
+            pass  # recall builds it on demand anyway
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 if __name__ == "__main__":
