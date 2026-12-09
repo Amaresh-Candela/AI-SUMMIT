@@ -364,9 +364,13 @@ def rank_for_question(syms: list[str], cm, question: str) -> list[str]:
 
 
 def _log_error() -> None:
+    _log_line(traceback.format_exc())
+
+
+def _log_line(text: str) -> None:
     try:
         with open(config.data_dir() / "hooks.log", "a", encoding="utf-8") as fh:
-            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + "\n")
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
     except OSError:
         pass
 
@@ -450,9 +454,14 @@ def main(argv: list[str] | None = None) -> int:
         raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
         data = json.loads(raw or "{}")
         if event == "prompt":
+            t0 = time.time()
             box = _prompt_within_budget(data)
             timed_out = bool(box.get("timeout"))
             out = box.get("out")
+            _log_line(f"prompt hook {time.time() - t0:.1f}s: " + (
+                "timed out" if timed_out else
+                f"injected {len(out['hookSpecificOutput']['additionalContext'])} chars" if out else
+                "no notes injected") + f" (cwd={data.get('cwd')!r})")
         else:
             out = on_stop(data) if event == "stop" else None
         if out:
