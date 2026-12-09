@@ -24,7 +24,9 @@ from . import config, observed
 from . import repo as repo_mod
 
 MIN_FUNC_LINES = 3
-MAX_ASK = 8
+MAX_ASK = 3  # each saved card is output tokens plus a turn that re-sends the whole conversation
+HOWTO_MIN_FUNCS = 4  # a session that read this many functions across 2+ files studied a multi-step feature
+REUSED_MARK = "[codeknow] Saved knowledge"
 READ_DEFAULT_LIMIT = 2000
 
 
@@ -131,8 +133,11 @@ def parse_transcript(path: str) -> dict:
     reads: list[tuple[str, int, int | None]] = []
     edits: set[str] = set()
     prompts: list[str] = []
+    reused = False
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            if not reused and REUSED_MARK in line and "VERIFIED" in line:
+                reused = True  # notes were injected by the prompt hook or returned by recall
             try:
                 d = json.loads(line)
             except ValueError:
@@ -167,7 +172,8 @@ def parse_transcript(path: str) -> dict:
                 elif name in ("Edit", "Write", "MultiEdit", "NotebookEdit") and inp.get("file_path"):
                     edits.add(inp["file_path"])
     prompts = [p for p in prompts if not p.lstrip().startswith("<")]  # drop system/hook wrappers
-    return {"reads": reads, "edits": sorted(edits), "question": prompts[-1].strip() if prompts else ""}
+    return {"reads": reads, "edits": sorted(edits), "question": prompts[-1].strip() if prompts else "",
+            "reused": reused}
 
 
 def merge(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -304,6 +310,11 @@ def on_stop(data: dict, engine=None) -> dict | None:
         return None
     observed.record(ctx.repo_id, read)
 
+    if t["reused"] and not t["edits"]:
+        # The agent answered with help from saved notes and changed nothing. Asking it to save more costs
+        # a turn that re-sends the whole conversation (60k+ tokens in a big repo) for little new knowledge.
+        return None
+
     session = data.get("session_id") or "unknown"
     state = load_state(session)
     candidates = [s for s in read if s not in set(state["asked"])]
@@ -314,25 +325,44 @@ def on_stop(data: dict, engine=None) -> dict | None:
         if n and n["kind"] == "function" and n["status"] == "active":
             if engine.verify(ctx, n)["state"] == "verified":
                 covered.update(tg["symbol"] for tg in n["targets"])
-    todo = [s for s in candidates if s not in covered][:MAX_ASK]
+    todo = rank_for_question([s for s in candidates if s not in covered], ctx.cm, t["question"])[:MAX_ASK]
+    files = {s.split("::")[0] for s in read}
+    want_howto = not state.get("howto_asked") and (
+        bool(t["edits"]) or (len(read) >= HOWTO_MIN_FUNCS and len(files) >= 2))
     state["asked"] = sorted(set(state["asked"]) | set(candidates))
+    state["howto_asked"] = state.get("howto_asked") or want_howto
     save_state(session, state)
-    if not todo:
+    if not todo and not want_howto:
         return None
-    names = "\n".join(f"  - {s}" for s in todo)
     q = t["question"][:300].replace("\n", " ")
-    edited = " You edited code in this session: if you fixed a bug or traced an error, add `bug` / `error` notes." \
-        if t["edits"] else ""
-    reason = (
-        "[codeknow] Before you finish: save what you learned so other agents don't re-read this code. "
-        "Call the codeknow `remember` tool ONCE with a complete `function` card for each function below "
-        "(you read each in full and no verified card exists yet). Include `does_not` for anything the question "
-        "assumed that the code does not do:\n"
-        f"{names}\n"
-        f"Use question: \"{q}\".{edited} "
-        "If the codeknow tools aren't available, or a function wasn't relevant, skip it. "
-        "Then finish without repeating your answer.")
-    return {"decision": "block", "reason": reason}
+    parts = ["[codeknow] Before you finish: save what you learned so the next developer doesn't redo it. "
+             "Call the codeknow `remember` tool ONCE, with at most these notes:"]
+    if todo:
+        parts.append("- a complete `function` card for each function below (you read each in full and no "
+                     "verified card exists yet). Include `does_not` for anything the question assumed that the "
+                     "code does not do:\n" + "\n".join(f"    {s}" for s in todo))
+    if want_howto:
+        parts.append("- ONE `howto` note on how this feature is built, so it can be repeated elsewhere: goal; steps "
+                     "in order; api (each library call used: what it does and its key arguments, so nobody has to "
+                     "open the library); example (the function that shows it); pitfalls. symbols: the example "
+                     "function first, then the library functions it uses.")
+    if t["edits"]:
+        parts.append("- `bug` / `error` notes if you fixed a bug or traced an error.")
+    parts.append(f"Use question: \"{q}\". Skip anything that wasn't relevant, or all of it if the codeknow tools "
+                 "aren't available. Then finish without repeating your answer.")
+    return {"decision": "block", "reason": "\n".join(parts)}
+
+
+def rank_for_question(syms: list[str], cm, question: str) -> list[str]:
+    """Most useful first: functions the question names, then the largest (the most code a card replaces)."""
+    low = question.lower()
+
+    def key(s: str):
+        name = s.split("::")[-1].split(".")[-1].lower()
+        named = len(name) >= 4 and name in low
+        f = cm.fn(s) if s in cm.funcs else {"lineno": 0, "end": 0}
+        return (not named, -(f["end"] - f["lineno"]))
+    return sorted(syms, key=key)
 
 
 def _log_error() -> None:

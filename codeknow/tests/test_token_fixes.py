@@ -129,3 +129,80 @@ def test_warm_builds_the_code_map_cache(repo):
     stat = st.stat()
     assert Store(config.db_path()).file_cache_get(str(repo.resolve()), "robot/robo.py",
                                                   stat.st_mtime_ns, stat.st_size) is not None
+
+
+# ---------- howto notes ----------
+
+HOWTO = {
+    "kind": "howto",
+    "symbols": ["RobotClass.move_to_coordinate", "RobotClass._send_gcode"],
+    "goal": "send a new kind of motion command to the robot",
+    "steps": ["Format the G-code line", "Call self._send_gcode(line) and return its result"],
+    "api": "_send_gcode(line, timeout=2.0): writes line, waits for 'ok', retries MAX_RETRIES times, "
+           "raises ControllerError on 'error:' and TimeoutError when nothing answers",
+    "example": "RobotClass.move_to_coordinate",
+    "pitfalls": "do not add the newline yourself; _send_gcode appends it",
+}
+
+
+def test_howto_is_saved_served_and_checked_against_code(engine, repo):
+    out = engine.remember([HOWTO], repo)
+    assert out.startswith("Saved n_") and "How to send a new kind of motion command" in out
+    hit = engine.recall("how to send a new motion command to the robot?", repo)
+    assert "how-to (follow these steps" in hit and "pitfalls: do not add the newline" in hit
+    from conftest import edit
+    edit(repo, "robot/robo.py", 'f"G1 X{x} Y{y}"', 'f"G0 X{x} Y{y}"')
+    hit = engine.recall("how to send a new motion command to the robot?", repo)
+    assert "PARTIAL" in hit and "how-to (follow" not in hit
+
+
+def test_howto_requires_api_and_pitfalls(engine, repo):
+    bad = {k: v for k, v in HOWTO.items() if k not in ("api", "pitfalls")}
+    out = engine.remember([bad], repo)
+    assert "NOT SAVED" in out and "api" in out and "pitfalls" in out
+
+
+# ---------- capped capture in the Stop hook ----------
+
+def _transcript(tmp_path, repo, reads, prompt="How does the robot send commands?", extra=()):
+    import json
+    lines = [{"type": "user", "message": {"role": "user", "content": prompt}}]
+    for rel in reads:
+        lines.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"file_path": str(repo / rel)}}]}})
+    lines += list(extra)
+    p = tmp_path / "t.jsonl"
+    p.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    return str(p)
+
+
+def _stop(path, repo, session):
+    return {"session_id": session, "transcript_path": path, "cwd": str(repo), "stop_hook_active": False}
+
+
+def test_stop_hook_asks_nothing_after_reusing_notes(tmp_path, engine, repo):
+    injected = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content":
+                "[codeknow] Saved knowledge for this repo...\nVERIFIED: code unchanged"}}
+    path = _transcript(tmp_path, repo, ["robot/robo.py"], extra=[injected])
+    assert hooks.on_stop(_stop(path, repo, "reuse"), engine) is None
+
+
+def test_stop_hook_asks_for_at_most_three_cards_named_first(tmp_path, engine, repo, monkeypatch):
+    monkeypatch.setattr(hooks, "MAX_ASK", 2)
+    path = _transcript(tmp_path, repo, ["robot/robo.py", "robot/config_loader.py"],
+                       prompt="what does load do with the config file?")
+    reason = hooks.on_stop(_stop(path, repo, "cap"), engine)["reason"]
+    asked = [l.strip() for l in reason.splitlines() if l.startswith("    ")]
+    assert len(asked) == 2 and asked[0] == "robot/config_loader.py::load"   # named in the question: first
+    assert asked[1] == SEND                                                 # then the largest
+
+
+def test_stop_hook_asks_for_one_howto_after_multi_file_study(tmp_path, engine, repo, monkeypatch):
+    monkeypatch.setattr(hooks, "HOWTO_MIN_FUNCS", 3)
+    path = _transcript(tmp_path, repo, ["robot/robo.py", "robot/config_loader.py"])
+    reason = hooks.on_stop(_stop(path, repo, "howto"), engine)["reason"]
+    assert "ONE `howto` note" in reason and "api (each library call used" in reason
+    # one file only: no howto
+    path = _transcript(tmp_path, repo, ["robot/robo.py"])
+    reason = hooks.on_stop(_stop(path, repo, "howto2"), engine)["reason"]
+    assert "howto" not in reason

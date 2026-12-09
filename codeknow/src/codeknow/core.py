@@ -214,7 +214,8 @@ class Engine:
         trust = f"reused {note['reuse_count']}x, {note['grounding']}"
         if note.get("author_label"):
             trust += f", by {note['author_label']}"
-        label = kind
+        label = "how-to (follow these steps; no need to re-read the example or the calls it lists)" \
+            if kind == "howto" and v["state"] == "verified" else kind
         if kind == "bug":
             st = cards.as_text(body.get("state")).lower()
             if st == "open" and v["state"] == "partial":
@@ -331,7 +332,7 @@ class Engine:
         title = cards.title_for(kind, fields, short(syms[0]))
         summary = cards.summary_for(kind, fields)
 
-        roles = {"function": "subject", "fact": "subject", "bug": "subject"}
+        roles = {"function": "subject", "fact": "subject", "bug": "subject", "howto": "subject"}
         targets = []
         for i, s in enumerate(syms):
             detail = ctx.cm.detail(s)

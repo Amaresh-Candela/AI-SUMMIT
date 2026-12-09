@@ -18,6 +18,10 @@ KINDS: dict[str, dict] = {
     "bug": {"required": ["title", "symptom", "root_cause", "state"],
             "optional": ["fix", "commit", "workaround", "summary"],
             "symbols": "function(s) where the bug lives"},
+    # How a feature is built across several functions: lets the next developer repeat it elsewhere
+    # (e.g. "add modern reporting to a test") without re-deriving the steps or checking each library call.
+    "howto": {"required": ["goal", "steps", "api", "example", "pitfalls"], "optional": ["summary"],
+              "symbols": "the example implementation first, then the library functions it uses"},
 }
 BUG_STATES = ("open", "fixed", "wont_fix")
 FIELD_LABELS = {
@@ -27,7 +31,9 @@ FIELD_LABELS = {
     "examples": "examples", "not_covered": "not covered", "statement": "fact", "message": "error message",
     "cause": "cause", "fix_hint": "fix hint", "handled_by": "handled by", "title": "title",
     "symptom": "symptom", "root_cause": "root cause", "fix": "fix", "commit": "fix commit",
-    "workaround": "workaround", "does_not": "does NOT",
+    "workaround": "workaround", "does_not": "does NOT", "goal": "goal",
+    "api": "calls used (what each does, key arguments)", "example": "example implementation",
+    "pitfalls": "pitfalls",
 }
 # Injected by the prompt hook on every step of the agent's turn, so keep it to what answers questions.
 COMPACT_FUNCTION_FIELDS = ("calls", "purpose", "returns", "steps", "branches", "does_not",
@@ -102,6 +108,8 @@ def title_for(kind: str, fields: dict, symbol_short: str) -> str:
         return symbol_short
     if kind == "fact":
         return as_text(fields.get("statement"))[:100]
+    if kind == "howto":
+        return "How to " + re.sub(r"^(how to\s+)", "", as_text(fields.get("goal")).strip(), flags=re.I)[:100]
     if kind == "error":
         return as_text(fields.get("message"))[:100]
     return as_text(fields.get("title"))[:100]
@@ -110,7 +118,7 @@ def title_for(kind: str, fields: dict, symbol_short: str) -> str:
 def summary_for(kind: str, fields: dict) -> str:
     if not empty(fields.get("summary")):
         return as_text(fields["summary"])[:300]
-    src = {"function": "purpose", "fact": "statement", "error": "cause", "bug": "symptom"}[kind]
+    src = {"function": "purpose", "fact": "statement", "error": "cause", "bug": "symptom", "howto": "goal"}[kind]
     t = " ".join(as_text(fields.get(src)).split())
     m = re.match(r"(.{20,300}?[.!?])(\s|$)", t)
     return m.group(1) if m else t[:300]
@@ -121,6 +129,9 @@ def search_texts(kind: str, title: str, summary: str, fields: dict) -> list[tupl
         return [("summary", f"{title}: {summary}")]
     if kind == "fact":
         return [("summary", as_text(fields.get("statement")))]
+    if kind == "howto":
+        return [("summary", f"{title}: {summary}"),
+                ("steps", f"{title}. " + " ".join(as_text(fields.get("steps")).split())[:1500])]
     if kind == "error":
         return [("error_message", as_text(fields.get("message"))),
                 ("summary", f"{as_text(fields.get('message'))} - {as_text(fields.get('cause'))}")]

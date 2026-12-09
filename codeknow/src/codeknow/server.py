@@ -19,11 +19,13 @@ INSTRUCTIONS = """codeknow holds verified knowledge about this repository's code
 - A VERIFIED note means the code it describes is unchanged since it was learned: answer behavior questions from it and do not re-read that code.
 - Read code only for parts marked CHANGED, parts listed as 'Not covered', or questions the notes do not answer (e.g. optimize, rewrite).
 - Always read the real code before editing it.
-- After you answer a question about code, or diagnose/fix an error or bug, call `remember` with complete notes:
-  one `function` card per function you fully read (purpose, inputs, returns, plain-language steps, branches, side effects, errors raised, state, not covered,
-  and `does_not`: things a reader might wrongly assume, e.g. "does not retry; does not call json_get_with_retry"),
-  plus `error` notes for error messages you traced and `bug` notes for bugs you found or fixed. Name every function it calls and every constant it uses.
-  Save only what the code does. If you answered from VERIFIED notes and learned nothing new, save nothing.
+- A `howto` note says how a feature is built (steps, the library calls with what each does, an example, pitfalls): follow it instead of re-reading its example or the library.
+- After you answer a question about code, or diagnose/fix an error or bug, call `remember` ONCE with at most 3 `function` cards and 1 `howto` note:
+  a `function` card for each of the (at most 3) functions most central to the question that you fully read (purpose, inputs, returns, plain-language steps,
+  branches, side effects, errors raised, state, not covered, and `does_not`: things a reader might wrongly assume, e.g. "does not retry");
+  one `howto` note when you implemented or studied a feature that spans several functions (goal, steps, api, example, pitfalls);
+  plus `error` / `bug` notes for errors you traced or bugs you found or fixed. Name every function a card's function calls and every constant it uses.
+  Save only what the code does. If you answered with help from codeknow notes and changed no code, save nothing.
   Never save a card for a function that already has a VERIFIED card, even if you re-read its code (flag it first if it is wrong).
 - If a note contradicts the code you are reading, call `flag` with the note id and what is wrong."""
 
@@ -78,7 +80,9 @@ async def recall(question: str, files: list[str] | None = None, symbols: list[st
     "steps, branches, side_effects, errors_raised, state, not_covered; optional does_not (what it does NOT do that a "
     "reader might assume), edge_cases, thread_safety, examples), "
     "kind=fact (statement), kind=error (message, cause, fix_hint; optional handled_by), "
-    "kind=bug (title, symptom, root_cause, state=open|fixed|wont_fix; optional fix, commit, workaround). "
+    "kind=bug (title, symptom, root_cause, state=open|fixed|wont_fix; optional fix, commit, workaround), "
+    "kind=howto (goal, steps, api, example, pitfalls; symbols: the example function first, then the library "
+    "functions it uses). At most 3 function cards and 1 howto per call. "
     "Write 'none' for fields that do not apply. question: the user's original question."))
 async def remember(notes: list[dict[str, Any]], question: str | None = None, agent: str | None = None,
                    repo_path: str | None = None, ctx: Context | None = None) -> str:

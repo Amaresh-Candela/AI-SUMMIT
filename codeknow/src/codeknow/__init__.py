@@ -1,3 +1,3 @@
-﻿"""codeknow: shared, verified code knowledge for coding agents."""
+"""codeknow: shared, verified code knowledge for coding agents."""
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
