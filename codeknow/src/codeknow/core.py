@@ -292,10 +292,15 @@ class Engine:
         if not sym_in:
             raise _Reject(f"'symbols' is required ({cards.KINDS[kind]['symbols']})")
         syms = []
-        for s in sym_in:
+        dropped: list[str] = []
+        for i, s in enumerate(sym_in):
             try:
                 syms.append(ctx.cm.resolve_symbol(s))
             except SymbolNotFound as e:
+                if kind == "howto" and i > 0:
+                    # a library call named loosely must not cost the whole how-to; the example (first) must resolve
+                    dropped.append(s)
+                    continue
                 hint = f" Did you mean: {', '.join(e.candidates)}" if e.candidates else ""
                 raise _Reject(f"symbol {s!r} not found in this repo or ambiguous.{hint}")
         syms = list(dict.fromkeys(syms))
@@ -350,6 +355,8 @@ class Engine:
         msg = f"Saved {res['note_id']} ({kind}: {title})"
         if res["replaced"]:
             msg += f", replacing {', '.join(res['replaced'])}"
+        if dropped:
+            msg += f"; not linked (not found in this repo): {', '.join(dropped)}"
         if redactions:
             msg += f"; {redactions} secret(s)/long code block(s) removed"
         if not res["embedded"]:

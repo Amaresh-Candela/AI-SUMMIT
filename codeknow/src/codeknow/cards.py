@@ -96,8 +96,10 @@ def check_function_against_code(fields: dict, direct: dict, short) -> list[str]:
         name = c.split("::")[-1].split(".")[-1]
         if name != "__init__" and not _mentions(text, name):
             issues.append(f"code calls {short(c)} but the card never mentions '{name}'")
-    for k in sorted(direct.get("consts", {})):
+    for k, c in sorted(direct.get("consts", {}).items()):
         name = k.split("::")[-1].split(".")[-1]
+        if str((c or {}).get("v", "")).startswith(("logging.getLogger", "getLogger")):
+            continue  # the module logger: naming it says nothing about behavior
         if not _mentions(text, name):
             issues.append(f"code depends on value {short(k)} but the card never mentions '{name}'")
     return issues

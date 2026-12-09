@@ -206,3 +206,25 @@ def test_stop_hook_asks_for_one_howto_after_studying_several_functions(tmp_path,
     path = _transcript(tmp_path, repo, ["robot/robo.py"])
     reason = hooks.on_stop(_stop(path, repo, "howto2"), engine)["reason"]
     assert "howto" not in reason
+
+
+def test_howto_keeps_its_example_when_a_library_symbol_is_unknown(engine, repo):
+    note = dict(HOWTO, symbols=["RobotClass.move_to_coordinate", "nolib.NoSuchThing", "RobotClass"])
+    out = engine.remember([note], repo)
+    assert out.startswith("Saved n_") and "not linked (not found in this repo): nolib.NoSuchThing" in out
+    bad = dict(HOWTO, symbols=["nolib.NoSuchThing"])
+    assert "NOT SAVED" in engine.remember([bad], repo)
+
+
+def test_class_names_resolve_to_the_class(repo):
+    cm = CodeMap(repo).build()
+    assert cm.resolve_symbol("RobotClass") == "robot/robo.py::RobotClass.__init__"
+    assert cm.resolve_symbol("robo.RobotClass") == "robot/robo.py::RobotClass.__init__"
+
+
+def test_module_logger_is_not_a_required_mention(engine, repo):
+    from conftest import edit
+    edit(repo, "hello.py", 'GREETING = "Hello"', 'import logging\nlogger = logging.getLogger(__name__)\nGREETING = "Hello"')
+    edit(repo, "hello.py", '    return f"{GREETING}, {name}!"', '    logger.debug("greet")\n    return f"{GREETING}, {name}!"')
+    out = engine.remember([GREET_CARD], repo)
+    assert out.startswith("Saved n_") and "INCOMPLETE" not in out

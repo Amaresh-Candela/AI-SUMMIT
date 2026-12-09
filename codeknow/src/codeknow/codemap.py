@@ -173,10 +173,22 @@ class CodeMap:
             if not cands:
                 cands = list(self.by_name.get(t.split(".")[-1], []))
             if not cands:
+                cands = self._class_symbols(t)
+            if not cands:
                 cands = [f for f in self.files if f.endswith("/" + t) or f == t]
         if len(cands) == 1:
             return cands[0]
         raise SymbolNotFound(text, sorted(cands)[:10])
+
+    def _class_symbols(self, t: str) -> list[str]:
+        """'Cls' or 'mod.Cls' (e.g. lf_report.lf_report) -> the class's __init__, or its file when it has none."""
+        mod_part, _, cls = t.rpartition(".")
+        out = []
+        for mod, s in self.modules.items():
+            if cls in s["classes"] and (not mod_part or mod == mod_part or mod.endswith("." + mod_part)):
+                init = f"{s['path']}::{cls}.__init__"
+                out.append(init if init in self.funcs else s["path"])
+        return out
 
     def called_by(self, sid: str) -> list[str]:
         if self._called_by is None:
